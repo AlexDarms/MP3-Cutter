@@ -6,6 +6,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
+// AlexDarms mp3-cutter project
+
 @EnableScheduling
 @SpringBootApplication
 @EnableConfigurationProperties(AudioStorageProperties.class)
