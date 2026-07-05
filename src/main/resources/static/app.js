@@ -4,6 +4,8 @@ import RegionsPlugin from 'https://unpkg.com/wavesurfer.js@7/dist/plugins/region
 const elements = {
     fileInput: document.querySelector('#fileInput'),
     status: document.querySelector('#status'),
+    uploadProgress: document.querySelector('#uploadProgress'),
+    uploadProgressBar: document.querySelector('#uploadProgressBar'),
     waveform: document.querySelector('#waveform'),
     playPause: document.querySelector('#playPause'),
     preview: document.querySelector('#preview'),
@@ -28,6 +30,28 @@ let resizeObserver = null;
 function setStatus(message, isError = false) {
     elements.status.textContent = message;
     elements.status.classList.toggle('error', isError);
+}
+
+function showUploadProgress() {
+    elements.uploadProgress.hidden = false;
+    elements.uploadProgress.setAttribute('aria-hidden', 'false');
+    elements.uploadProgress.classList.remove('processing');
+    elements.uploadProgressBar.style.width = '0%';
+}
+
+function setUploadProgress(percent) {
+    elements.uploadProgressBar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+}
+
+function showUploadProcessing() {
+    elements.uploadProgress.classList.add('processing');
+}
+
+function hideUploadProgress() {
+    elements.uploadProgress.hidden = true;
+    elements.uploadProgress.setAttribute('aria-hidden', 'true');
+    elements.uploadProgress.classList.remove('processing');
+    elements.uploadProgressBar.style.width = '0%';
 }
 
 function formatTime(seconds) {
@@ -60,11 +84,13 @@ function createWaveSurfer() {
     waveSurfer = WaveSurfer.create({
         container: elements.waveform,
         waveColor: '#8795a8',
-        progressColor: '#0f7b6c',
+        progressColor: '#8795a8',
         cursorColor: '#18202a',
+        cursorWidth: 2,
         height: 220,
         minPxPerSec: 1,
         fillParent: true,
+        interact: true,
         normalize: true,
         plugins: [regions]
     });
@@ -78,6 +104,7 @@ function createWaveSurfer() {
         createInitialRegion();
         observeWaveformResize();
         setControlsEnabled(true);
+        hideUploadProgress();
         setStatus('Ready. Drag the selection edges or type timestamps.');
     });
 
@@ -183,23 +210,74 @@ async function uploadFile(file) {
 
     setControlsEnabled(false);
     setStatus('Uploading and reading MP3 metadata...');
+    showUploadProgress();
     const formData = new FormData();
     formData.append('file', file);
 
-    const response = await fetch('/api/audio/upload', {
-        method: 'POST',
-        body: formData
-    });
-    if (!response.ok) {
-        throw new Error(await readError(response));
-    }
-    const payload = await response.json();
+    const payload = await uploadWithProgress(formData);
     fileId = payload.fileId;
+    showUploadProcessing();
+    setStatus('Upload complete. Loading waveform...');
     createWaveSurfer();
     try {
         await waveSurfer.load(`/api/audio/${fileId}/stream`);
     } catch (error) {
+        hideUploadProgress();
         throw new Error(`Upload succeeded, but the browser could not load the MP3 stream: ${error.message}`);
+    }
+}
+
+function uploadWithProgress(formData) {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/audio/upload');
+        xhr.responseType = 'json';
+
+        xhr.upload.onprogress = (event) => {
+            if (event.lengthComputable) {
+                setUploadProgress((event.loaded / event.total) * 100);
+            }
+        };
+
+        xhr.upload.onload = () => {
+            setUploadProgress(100);
+            showUploadProcessing();
+            setStatus('Upload complete. Reading MP3 metadata...');
+        };
+
+        xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+                if (!xhr.response || !xhr.response.fileId) {
+                    reject(new Error('Upload finished, but the server returned an invalid response.'));
+                    return;
+                }
+                resolve(xhr.response);
+                return;
+            }
+            reject(new Error(readXhrError(xhr)));
+        };
+
+        xhr.onerror = () => {
+            reject(new Error('Upload failed. Check that the application is still running.'));
+        };
+
+        xhr.onabort = () => {
+            reject(new Error('Upload was cancelled.'));
+        };
+
+        xhr.send(formData);
+    });
+}
+
+function readXhrError(xhr) {
+    if (xhr.response && xhr.response.message) {
+        return xhr.response.message;
+    }
+    try {
+        const payload = JSON.parse(xhr.responseText);
+        return payload.message || 'Upload failed';
+    } catch {
+        return 'Upload failed';
     }
 }
 
@@ -269,6 +347,7 @@ elements.fileInput.addEventListener('change', async (event) => {
     try {
         await uploadFile(event.target.files[0]);
     } catch (error) {
+        hideUploadProgress();
         setStatus(error.message, true);
         setControlsEnabled(false);
     }

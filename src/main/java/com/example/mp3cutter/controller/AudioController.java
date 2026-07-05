@@ -55,10 +55,6 @@ public class AudioController {
         return ResponseEntity.ok()
                 .contentType(MediaType.valueOf("audio/mpeg"))
                 .contentLength(file.sizeBytes())
-                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
-                        .filename(file.originalFilename())
-                        .build()
-                        .toString())
                 .body(resource);
     }
 
